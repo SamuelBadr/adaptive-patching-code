@@ -1,0 +1,426 @@
+diff --git a/crates/tensor4all-itensorlike/src/tensortrain.rs b/crates/tensor4all-itensorlike/src/tensortrain.rs
+index 7e77c2f..ad63287 100644
+--- a/crates/tensor4all-itensorlike/src/tensortrain.rs
++++ b/crates/tensor4all-itensorlike/src/tensortrain.rs
+@@ -1655,6 +1655,8 @@ impl TensorTrain {
+         let first = &sites[0];
+         let mut current = vec![T::zero(); Self::checked_norm_square(first.right_dim)?];
+ 
++        // Initial environment: E[r, r'] = Σ_p A[0, p, r] * conj(A[0, p, r'])
++        // O(d * χ²)
+         for physical in 0..first.physical_dim {
+             for right in 0..first.right_dim {
+                 let value = first.get(0, physical, right);
+@@ -1666,21 +1668,39 @@ impl TensorTrain {
+         }
+ 
+         for site in &sites[1..] {
+-            let mut next = vec![T::zero(); Self::checked_norm_square(site.right_dim)?];
+-
+-            for left in 0..site.left_dim {
+-                for left_conj in 0..site.left_dim {
+-                    let env = current[left * site.left_dim + left_conj];
+-                    for physical in 0..site.physical_dim {
+-                        for right in 0..site.right_dim {
+-                            let value = site.get(left, physical, right);
+-                            for right_conj in 0..site.right_dim {
+-                                let idx = right * site.right_dim + right_conj;
+-                                next[idx] = next[idx]
+-                                    + env
+-                                        * value
+-                                        * site.get(left_conj, physical, right_conj).conj();
+-                            }
++            let chi_l = site.left_dim;
++            let d = site.physical_dim;
++            let chi_r = site.right_dim;
++
++            // Step 1: temp[l', p, r] = Σ_l E[l, l'] * A[l, p, r]
++            // E is stored as current[l * chi_l + l'] (row-major l, col-major l')
++            // temp is indexed as temp[l' * d * chi_r + p * chi_r + r]
++            let mut temp = vec![T::zero(); chi_l * d * chi_r];
++            for left_conj in 0..chi_l {
++                for physical in 0..d {
++                    for right in 0..chi_r {
++                        let mut acc = T::zero();
++                        for left in 0..chi_l {
++                            let env = current[left * chi_l + left_conj];
++                            let a_val = site.get(left, physical, right);
++                            acc = acc + env * a_val;
++                        }
++                        let idx = left_conj * d * chi_r + physical * chi_r + right;
++                        temp[idx] = acc;
++                    }
++                }
++            }
++
++            // Step 2: next[r, r'] = Σ_{l', p} temp[l', p, r] * conj(A[l', p, r'])
++            let mut next = vec![T::zero(); Self::checked_norm_square(chi_r)?];
++            for left_conj in 0..chi_l {
++                for physical in 0..d {
++                    for right in 0..chi_r {
++                        let t_val = temp[left_conj * d * chi_r + physical * chi_r + right];
++                        for right_conj in 0..chi_r {
++                            let a_conj = site.get(left_conj, physical, right_conj).conj();
++                            let idx = right * chi_r + right_conj;
++                            next[idx] = next[idx] + t_val * a_conj;
+                         }
+                     }
+                 }
+diff --git a/crates/tensor4all-treetn/src/lib.rs b/crates/tensor4all-treetn/src/lib.rs
+index fe03910..8ecf10c 100644
+--- a/crates/tensor4all-treetn/src/lib.rs
++++ b/crates/tensor4all-treetn/src/lib.rs
+@@ -86,8 +86,9 @@ pub use tdvp::{tdvp, tdvp_with_treetn_operator, TdvpError, TdvpOptions, TdvpResu
+ #[cfg(feature = "diagnostics")]
+ pub use treetn::diagnostics;
+ pub use treetn::{
+-    // Local update
+     apply_local_update_sweep,
++    // Local update
++    contract_fit_with_initial,
+     // Decomposition
+     factorize_tensor_to_treetn,
+     factorize_tensor_to_treetn_with,
+diff --git a/crates/tensor4all-treetn/src/treetn/contraction.rs b/crates/tensor4all-treetn/src/treetn/contraction.rs
+index be18e68..c62a522 100644
+--- a/crates/tensor4all-treetn/src/treetn/contraction.rs
++++ b/crates/tensor4all-treetn/src/treetn/contraction.rs
+@@ -1763,6 +1763,12 @@ pub struct ContractionOptions {
+     pub mismatched_topology_dense_limit: Option<usize>,
+     /// SRC-specific rank, tolerance, probe, and finalization controls.
+     pub src_options: SrcOptions,
++    /// Fit only: bond cap of the zip-up initializer. `None` uses
++    /// `max_bond_dim`. See [`crate::FitOptions::initial_max_bond_dim`].
++    pub initial_max_bond_dim: Option<usize>,
++    /// Fit only: SVD policy of the zip-up initializer. `None` uses
++    /// `svd_policy`. See [`crate::FitOptions::initial_svd_policy`].
++    pub initial_svd_policy: Option<SvdTruncationPolicy>,
+ }
+ 
+ impl Default for ContractionOptions {
+@@ -1778,6 +1784,8 @@ impl Default for ContractionOptions {
+             dense_reference_limit: None,
+             mismatched_topology_dense_limit: None,
+             src_options: SrcOptions::default(),
++            initial_max_bond_dim: None,
++            initial_svd_policy: None,
+         }
+     }
+ }
+@@ -1871,6 +1879,42 @@ impl ContractionOptions {
+         self
+     }
+ 
++    /// Fit only: set the bond cap of the zip-up initializer, independently of
++    /// the result's `max_bond_dim`.
++    ///
++    /// # Examples
++    ///
++    /// ```
++    /// use tensor4all_treetn::contraction::ContractionOptions;
++    ///
++    /// let options = ContractionOptions::fit().with_max_bond_dim(64).with_initial_max_bond_dim(32);
++    /// assert_eq!(options.initial_max_bond_dim, Some(32));
++    /// assert_eq!(options.max_bond_dim, Some(64));
++    /// ```
++    pub fn with_initial_max_bond_dim(mut self, max_bond_dim: usize) -> Self {
++        self.initial_max_bond_dim = Some(max_bond_dim);
++        self
++    }
++
++    /// Fit only: set the SVD policy of the zip-up initializer, independently
++    /// of the sweeps' `svd_policy`.
++    ///
++    /// # Examples
++    ///
++    /// ```
++    /// use tensor4all_core::{SvdTruncationPolicy, ThresholdScale};
++    /// use tensor4all_treetn::contraction::ContractionOptions;
++    ///
++    /// let options = ContractionOptions::fit()
++    ///     .with_svd_policy(SvdTruncationPolicy::new(1e-10).with_absolute())
++    ///     .with_initial_svd_policy(SvdTruncationPolicy::new(1e-6));
++    /// assert_eq!(options.initial_svd_policy.map(|p| p.scale), Some(ThresholdScale::Relative));
++    /// ```
++    pub fn with_initial_svd_policy(mut self, policy: SvdTruncationPolicy) -> Self {
++        self.initial_svd_policy = Some(policy);
++        self
++    }
++
+     /// Allow generic Naive dense/reference contraction up to `max_elements`.
+     ///
+     /// # Arguments
+@@ -2052,6 +2096,11 @@ where
+             } else {
+                 fit_options
+             };
++            let fit_options = FitContractionOptions {
++                initial_max_bond_dim: options.initial_max_bond_dim,
++                initial_svd_policy: options.initial_svd_policy,
++                ..fit_options
++            };
+             super::fit::contract_fit(tn_a, tn_b, center, fit_options)
+         }
+         ContractionMethod::Naive => {
+diff --git a/crates/tensor4all-treetn/src/treetn/fit.rs b/crates/tensor4all-treetn/src/treetn/fit.rs
+index a21635e..98bc0a6 100644
+--- a/crates/tensor4all-treetn/src/treetn/fit.rs
++++ b/crates/tensor4all-treetn/src/treetn/fit.rs
+@@ -35,9 +35,9 @@ use anyhow::{Context, Result};
+ 
+ use tensor4all_core::{
+     print_and_reset_contract_profile, print_and_reset_native_einsum_profile,
+-    reset_contract_profile, reset_native_einsum_profile, sort_indices_deterministic, AnyScalar,
+-    Canonical, FactorizeAlg, FactorizeOptions, FactorizeResult, IndexLike, SvdTruncationPolicy,
+-    TensorLike,
++    reset_contract_profile, reset_native_einsum_profile, sort_indices_deterministic,
++    validate_svd_truncation_options, AnyScalar, Canonical, FactorizeAlg, FactorizeOptions,
++    FactorizeResult, IndexLike, SvdTruncationPolicy, TensorLike,
+ };
+ 
+ use super::localupdate::{LocalUpdateStep, LocalUpdateSweepPlan, LocalUpdater};
+@@ -1375,6 +1375,24 @@ pub struct FitContractionOptions {
+     /// be finite and non-negative; fitting stops when the relative change in
+     /// the network norm is below `tol`.
+     pub convergence_tol: Option<f64>,
++    /// Bond cap for the zip-up initializer of `contract_fit`. `None` (the
++    /// default) uses `max_bond_dim`.
++    ///
++    /// The initializer's cost is set by the bond it reaches, and two-site
++    /// sweeps can grow bonds again, so a cap below `max_bond_dim` trades a
++    /// cheaper start for possibly more sweeps. `Some(0)` is invalid.
++    pub initial_max_bond_dim: Option<usize>,
++    /// SVD truncation policy for the zip-up initializer of `contract_fit`.
++    /// `None` (the default) uses `svd_policy`.
++    ///
++    /// The zip-up factorizes local tensors whose not-yet-contracted remainder
++    /// is not an isometry of the product, so the weights it truncates are not
++    /// the output's weights: with diagonally paired site indices they are
++    /// inflated by the paired dimension per remaining site. A relative policy
++    /// is insensitive to that scale; an absolute policy calibrated for the
++    /// canonical sweeps is far too strict here, so pair an absolute
++    /// `svd_policy` with a relative initializer policy.
++    pub initial_svd_policy: Option<SvdTruncationPolicy>,
+ }
+ 
+ impl Default for FitContractionOptions {
+@@ -1387,6 +1405,8 @@ impl Default for FitContractionOptions {
+             qr_rtol: None,
+             factorize_alg: FactorizeAlg::SVD,
+             convergence_tol: None,
++            initial_max_bond_dim: None,
++            initial_svd_policy: None,
+         }
+     }
+ }
+@@ -1440,6 +1460,51 @@ impl FitContractionOptions {
+         self.convergence_tol = Some(tol);
+         self
+     }
++
++    /// Set the bond cap of the zip-up initializer used by `contract_fit`,
++    /// independently of the fitted result's `max_bond_dim`.
++    ///
++    /// # Arguments
++    /// * `max_bond_dim` - Initializer bond cap; must be at least 1.
++    ///
++    /// # Examples
++    ///
++    /// ```
++    /// use tensor4all_treetn::FitOptions;
++    ///
++    /// let options = FitOptions::new(2).with_max_bond_dim(64).with_initial_max_bond_dim(32);
++    /// assert_eq!(options.max_bond_dim, Some(64));
++    /// assert_eq!(options.initial_max_bond_dim, Some(32));
++    /// ```
++    pub fn with_initial_max_bond_dim(mut self, max_bond_dim: usize) -> Self {
++        self.initial_max_bond_dim = Some(max_bond_dim);
++        self
++    }
++
++    /// Set the SVD truncation policy of the zip-up initializer used by
++    /// `contract_fit`, independently of the sweeps' `svd_policy`.
++    ///
++    /// # Arguments
++    /// * `policy` - Initializer truncation policy. See
++    ///   [`FitContractionOptions::initial_svd_policy`] for why an absolute
++    ///   sweep policy should be paired with a relative one here.
++    ///
++    /// # Examples
++    ///
++    /// ```
++    /// use tensor4all_core::{SvdTruncationPolicy, ThresholdScale};
++    /// use tensor4all_treetn::FitOptions;
++    ///
++    /// let options = FitOptions::new(2)
++    ///     .with_svd_policy(SvdTruncationPolicy::new(1e-10).with_absolute())
++    ///     .with_initial_svd_policy(SvdTruncationPolicy::new(1e-6));
++    /// assert_eq!(options.svd_policy.map(|p| p.scale), Some(ThresholdScale::Absolute));
++    /// assert_eq!(options.initial_svd_policy.map(|p| p.scale), Some(ThresholdScale::Relative));
++    /// ```
++    pub fn with_initial_svd_policy(mut self, policy: SvdTruncationPolicy) -> Self {
++        self.initial_svd_policy = Some(policy);
++        self
++    }
+ }
+ 
+ fn validate_fit_sum_options(options: &FitContractionOptions) -> Result<()> {
+@@ -1683,13 +1748,17 @@ where
+ 
+     // Initialize C using the SVD-based zipup contraction while preserving
+     // the input topology required by variational sweeps.
++    let initial_policy = options.initial_svd_policy.or(options.svd_policy);
++    let initial_max_bond_dim = options.initial_max_bond_dim.or(options.max_bond_dim);
++    validate_svd_truncation_options(initial_max_bond_dim, initial_policy)
++        .map_err(|e| anyhow::anyhow!("contract_fit: invalid initializer options: {e}"))?;
+     let zipup_started = profile_enabled.then(Instant::now);
+-    let mut tn_c = tn_a.contract_zipup_preserving_topology_with(
++    let tn_c = tn_a.contract_zipup_preserving_topology_with(
+         tn_b,
+         center,
+         CanonicalForm::Unitary,
+-        options.svd_policy,
+-        options.max_bond_dim,
++        initial_policy,
++        initial_max_bond_dim,
+     )?;
+     if let Some(zipup_started) = zipup_started {
+         with_fit_profile(|profile| {
+@@ -1707,6 +1776,38 @@ where
+         return Ok(tn_c);
+     }
+ 
++    contract_fit_with_initial(tn_a, tn_b, tn_c, center, options)
++}
++
++/// Run the variational fit sweeps from an explicit initial approximation of
++/// `tn_a * tn_b` with the same named topology and site dimensions as both
++/// operands. The initial \(C\) is required to already be truncated to the
++/// target bond dim (e.g. `options.max_bond_dim`), since every environment
++/// carries `(link_A, link_B, link_C)` and an over-wide initial \(C\) would
++/// inflate the environment cost on the first sweep.
++///
++/// Unlike [`contract_fit`] this path does **not** run the SVD zip-up
++/// initializer, so a caller may supply a cheap warm start (random, a previous
++/// solution, a coarse-contracted result, ...) and let the exact variational
++/// sweeps converge it.
++pub fn contract_fit_with_initial<T, V>(
++    tn_a: &TreeTN<T, V>,
++    tn_b: &TreeTN<T, V>,
++    mut tn_c: TreeTN<T, V>,
++    center: &V,
++    options: FitContractionOptions,
++) -> std::result::Result<TreeTN<T, V>, TreeTNOperationError>
++where
++    T: TensorLike,
++    <T::Index as IndexLike>::Id: Clone + std::hash::Hash + Eq + Ord + std::fmt::Debug + Send + Sync,
++    V: Clone + Hash + Eq + Ord + Send + Sync + std::fmt::Debug,
++{
++    if !tn_a.same_topology(tn_b) || !tn_a.same_topology(&tn_c) {
++        return Err(
++            anyhow::anyhow!("TreeTNs must have the same topology for fit contraction").into(),
++        );
++    }
++
+     // Create FitUpdater (environments are computed lazily)
+     let mut updater = FitUpdater::new(tn_a.clone(), tn_b.clone(), options.max_bond_dim, None)
+         .with_svd_policy(options.svd_policy)
+@@ -1724,7 +1825,7 @@ where
+         options.nfullsweeps,
+         options.convergence_tol,
+     )?;
+-    finish_fit_profile("contract_fit");
++    finish_fit_profile("contract_fit_with_initial");
+ 
+     Ok(tn_c)
+ }
+diff --git a/crates/tensor4all-treetn/src/treetn/mod.rs b/crates/tensor4all-treetn/src/treetn/mod.rs
+index a03e9f8..fee943c 100644
+--- a/crates/tensor4all-treetn/src/treetn/mod.rs
++++ b/crates/tensor4all-treetn/src/treetn/mod.rs
+@@ -59,7 +59,7 @@ pub use localupdate::{
+ };
+ 
+ // Re-export the variational sum-fit entry point and its contraction options alias.
+-pub use fit::{fit_sum, FitContractionOptions as FitOptions};
++pub use fit::{contract_fit_with_initial, fit_sum, FitContractionOptions as FitOptions};
+ 
+ // Re-export partial contraction types
+ pub use partial_contraction::{
+diff --git a/crates/tensor4all-core/src/defaults/svd.rs b/crates/tensor4all-core/src/defaults/svd.rs
+index 101ab7f..0af0ffd 100644
+--- a/crates/tensor4all-core/src/defaults/svd.rs
++++ b/crates/tensor4all-core/src/defaults/svd.rs
+@@ -309,6 +309,61 @@ pub(crate) fn svd_truncated_inner_in(
+     svd_truncated_inner_scoped(t, left_inds, options, Some(context))
+ }
+ 
++/// Backend SVD of `matrix` (the unfolding of `t` at `left_inds`), retried once on `t / max|t|`
++/// when it fails or returns non-finite singular values.
++///
++/// The faer backend can fail, or return entirely non-finite U and V without an error, on large,
++/// numerically rank-deficient matrices: observed for a complex 472 x 1128 unfolding with singular
++/// values from 4e3 down to 3e-34, whose rescaled copy factorizes cleanly. Successful calls are
++/// unchanged; on the retry path the singular values are scaled back.
++fn svd_with_rescaled_retry(
++    t: &IdxTensor,
++    left_inds: &[DynIndex],
++    matrix: &EagerTensor,
++) -> Result<(EagerTensor, EagerTensor, EagerTensor), SvdError> {
++    let all_finite = |s: &EagerTensor| -> Result<bool, SvdError> {
++        Ok(singular_values_from_eager(s)?.iter().all(|value| value.is_finite()))
++    };
++    let first = matrix
++        .svd()
++        .map_err(|e| SvdError::ComputationError(anyhow::anyhow!("{e}")));
++    if let Ok(factors) = &first {
++        if all_finite(&factors.1)? {
++            return first;
++        }
++    }
++    let scale = t
++        .maxabs()
++        .map_err(|e| SvdError::ComputationError(anyhow::Error::new(e)))?;
++    if !(scale.is_finite() && scale > 0.0) {
++        return Err(SvdError::ComputationError(anyhow::anyhow!(
++            "SVD failed and the matrix cannot be rescaled (max |entry| = {scale})"
++        )));
++    }
++    let scaled = t
++        .scale(crate::AnyScalar::new_real(1.0 / scale))
++        .map_err(|e| SvdError::ComputationError(anyhow::Error::new(e)))?;
++    let (scaled_matrix, ..) = unfold_split_inner(&scaled, left_inds)
++        .map_err(|e| anyhow::anyhow!("Failed to unfold rescaled tensor: {}", e))
++        .map_err(SvdError::ComputationError)?;
++    let (u, s, vt) = scaled_matrix
++        .svd()
++        .map_err(|e| SvdError::ComputationError(anyhow::anyhow!("{e}")))?;
++    if !all_finite(&s)? {
++        return Err(SvdError::ComputationError(anyhow::anyhow!(
++            "SVD returned non-finite singular values, also after rescaling"
++        )));
++    }
++    let len = singular_values_from_eager(&s)?.len();
++    let wrapped = IdxTensor::from_inner(vec![DynIndex::new_dyn(len)], s)
++        .map_err(SvdError::ComputationError)?;
++    let rescaled = wrapped
++        .scale(crate::AnyScalar::new_real(scale))
++        .map_err(|e| SvdError::ComputationError(anyhow::Error::new(e)))?;
++    let s = rescaled.as_inner().map_err(SvdError::ComputationError)?.clone();
++    Ok((u, s, vt))
++}
++
+ fn svd_truncated_inner_scoped(
+     t: &IdxTensor,
+     left_inds: &[DynIndex],
+@@ -320,9 +375,7 @@ fn svd_truncated_inner_scoped(
+         .map_err(SvdError::ComputationError)?;
+     let k = m.min(n);
+ 
+-    let (mut u_inner, mut s_inner, mut vt_inner) = matrix_inner
+-        .svd()
+-        .map_err(|e| SvdError::ComputationError(anyhow::anyhow!("{e}")))?;
++    let (mut u_inner, mut s_inner, mut vt_inner) = svd_with_rescaled_retry(t, left_inds, &matrix_inner)?;
+     #[cfg(feature = "tenferro-cuda")]
+     let s_full = if let Some(context) = context {
+         if matches!(context, ExecutionContext::Cuda(_)) {

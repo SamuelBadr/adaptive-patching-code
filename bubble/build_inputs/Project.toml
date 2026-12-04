@@ -1,0 +1,10 @@
+[deps]
+HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
+ITensorMPS = "0d1a4710-d33b-49a5-8f18-73bdf49b47e2"
+ITensors = "9136182c-28ba-11e9-034c-db9fb085ebd5"
+Quantics = "87f76fb3-a40a-40c9-a63c-29fcfe7b7547"
+QuanticsGrids = "634c7f73-3e90-4749-a1bd-001b8efc642d"
+TensorCrossInterpolation = "b261b2ec-6378-4871-b32e-9173bb050604"
+
+[compat]
+julia = "1.13"

@@ -1,0 +1,13 @@
+results/dense_siam/m_extract.h5: channel m, beta 1000, R 10, 8 GiB per array
+Gamma_d  layout check, 50 random points: max |train − dense| / max|dense| = 1.2e-13
+Gamma_d  compressed at tol 1e-13 (cap 2048) in 1627 s: bonds [8, 64, 512, 1314, 894, 550, 313, 64, 8], discarded 6.6e-14 relative
+         max bond at relative tolerance 1e-04: 94, 1e-05: 165, 1e-06: 259, 1e-07: 364, 1e-08: 466, 1e-09: 508, 1e-10: 667, 1e-11: 857, 1e-12: 1068, 1e-13: 1275
+F_d      layout check, 50 random points: max |train − dense| / max|dense| = 9.4e-14
+F_d      compressed at tol 1e-13 (cap 2048) in 1487 s: bonds [8, 64, 512, 1355, 922, 571, 324, 64, 8], discarded 6.6e-14 relative
+         max bond at relative tolerance 1e-04: 103, 1e-05: 176, 1e-06: 272, 1e-07: 381, 1e-08: 477, 1e-09: 524, 1e-10: 693, 1e-11: 888, 1e-12: 1105, 1e-13: 1315
+Phi_d    layout check, 50 random points: max |train − dense| / max|dense| = 1.8e-13
+Phi_d    compressed at tol 1e-13 (cap 2048) in 1097 s: bonds [8, 64, 512, 1136, 731, 428, 244, 64, 8], discarded 6.6e-14 relative
+         max bond at relative tolerance 1e-04: 82, 1e-05: 145, 1e-06: 224, 1e-07: 321, 1e-08: 428, 1e-09: 500, 1e-10: 558, 1e-11: 725, 1e-12: 915, 1e-13: 1101
+wrote results/dense_siam/bse_R10_m/vertices.h5
+exact BSE vs stored Phi_d on 16 full planes: rel L2 1.20e-12 (|Im chi| max 4.3e-16)
+reference: 4096 points, 64 blocks, omegas [57, 124, 236, 326, 404, 413, 455, 507, 512, 535, 643, 651, 671, 713, 758, 958]

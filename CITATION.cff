@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the paper below."
+title: "Adaptive Patching for Tensor Train Computations: code"
+version: "1.0"
+date-released: "2026-12-18"
+doi: "10.5281/zenodo.25398661"
+authors:
+  - family-names: Badr
+    given-names: Samuel
+    affiliation: "Institute of Solid State Physics, TU Wien"
+    orcid: "https://orcid.org/0009-0001-3090-1067"
+  - family-names: Grosso
+    given-names: Gianluca
+    affiliation: "Ludwig-Maximilians-Universität München"
+    orcid: "https://orcid.org/0009-0000-5445-3943"
+license: MIT
+repository-code: "https://github.com/SamuelBadr/adaptive-patching-code"
+preferred-citation:
+  type: article
+  title: "Adaptive Patching for Tensor Train Computations"
+  authors:
+    - {family-names: Grosso, given-names: Gianluca}
+    - {family-names: Badr, given-names: Samuel}
+    - {family-names: Ritter, given-names: Marc K.}
+    - {family-names: Rohshap, given-names: Stefan}
+    - {family-names: Kauch, given-names: Anna}
+    - {family-names: Wallerberger, given-names: Markus}
+    - {family-names: von Delft, given-names: Jan}
+    - {family-names: Shinaoka, given-names: Hiroshi}
+  identifiers:
+    - {type: other, value: "arXiv:2602.22372"}
+  year: 2026

@@ -1,0 +1,28 @@
+[package]
+name = "patched-bse"
+version = "0.1.0"
+edition = "2021"
+autobins = false
+
+[[bin]]
+name = "bse"
+path = "src/main.rs"
+
+[dependencies]
+tensor4all-quanticstci = { path = "tensor4all-rs/crates/tensor4all-quanticstci" }
+tensor4all-partitionedtreetn = { path = "tensor4all-rs/crates/tensor4all-partitionedtreetn" }
+tensor4all-simplett = { path = "tensor4all-rs/crates/tensor4all-simplett" }
+tensor4all-itensorlike = { path = "tensor4all-rs/crates/tensor4all-itensorlike" }
+tensor4all-treetn = { path = "tensor4all-rs/crates/tensor4all-treetn" }
+tensor4all-treetci = { path = "tensor4all-rs/crates/tensor4all-treetci" }
+tensor4all-core = { path = "tensor4all-rs/crates/tensor4all-core" }
+tensor4all-tensorbackend = { path = "tensor4all-rs/crates/tensor4all-tensorbackend" }
+tensor4all-hdf5 = { path = "tensor4all-rs/crates/tensor4all-hdf5" }
+quanticsgrids = { git = "https://github.com/tensor4all/quanticsgrids-rs", rev = "8214b72" }
+num-complex = "0.4"
+anyhow = "1.0"
+hdf5-metno = { version = "0.13", default-features = false, features = ["static", "zlib", "complex"] }
+ndarray = "0.17"
+
+[profile.release]
+debug = 1

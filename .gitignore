@@ -1,0 +1,5 @@
+out/
+target/
+bse/tensor4all-rs/
+bse/data/vertices.h5
+bubble/data/*.h5
